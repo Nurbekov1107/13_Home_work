@@ -1,7 +1,7 @@
 /* Yrys game server: static client + WebSocket rooms + JSON-file persistence. No external services. */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { MAX_MSG_BYTES } from '../shared/protocol';
@@ -49,9 +49,12 @@ const SECURITY_HEADERS = {
 function serveStatic(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://x');
   if (url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
-  let p = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\])+/, '');
+  let decoded: string;
+  try { decoded = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
+  if (decoded.includes('\0')) { res.writeHead(400); return res.end(); }
+  let p = normalize(decoded).replace(/^([/\\])+/, '');
   let file = resolve(STATIC_DIR, p);
-  if (!file.startsWith(STATIC_DIR)) { res.writeHead(403); return res.end(); }
+  if (file !== STATIC_DIR && !file.startsWith(STATIC_DIR + sep)) { res.writeHead(403); return res.end(); }
   if (!existsSync(file) || statSync(file).isDirectory()) { file = join(STATIC_DIR, 'index.html'); p = 'index.html'; }
   if (!existsSync(file)) { res.writeHead(404); return res.end('Client not built. Run: npm run build'); }
   const ext = extname(file);
@@ -60,7 +63,9 @@ function serveStatic(req: IncomingMessage, res: ServerResponse) {
   res.end(readFileSync(file));
 }
 
-const server = createServer(serveStatic);
+const server = createServer((req, res) => {
+  try { serveStatic(req, res); } catch (e) { console.error('http error', (e as Error).message); if (!res.headersSent) res.writeHead(500); res.end(); }
+});
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_MSG_BYTES });
 
 wss.on('connection', (ws: WebSocket, req) => {

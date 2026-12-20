@@ -221,7 +221,9 @@ export class RoomManager {
   /** Called on a timer by the host process. */
   tickAll() {
     const t = this.now();
-    for (const [code, room] of this.rooms) if (tick(room.state, t)) this.touch(code);
+    for (const [code, room] of this.rooms) {
+      try { if (tick(room.state, t)) this.touch(code); } catch (e) { console.error('tick error', code, e); }
+    }
   }
 
   /** Mark a room changed: broadcast views (batched) and persist. */
@@ -240,8 +242,13 @@ export class RoomManager {
     for (const code of codes) {
       const room = this.rooms.get(code);
       if (!room) continue;
-      for (const c of this.conns) if (c.code === code && c.playerId) c.send({ type: 'state', view: viewFor(room.state, c.playerId) });
-      if (room.dirty && this.persist) { this.persist.save(code, { state: room.state, meta: room.meta }); room.dirty = false; }
+      // one broken room or a failed disk write must not take the whole server down
+      try {
+        for (const c of this.conns) if (c.code === code && c.playerId) c.send({ type: 'state', view: viewFor(room.state, c.playerId) });
+      } catch (e) { console.error('broadcast error', code, e); }
+      try {
+        if (room.dirty && this.persist) { this.persist.save(code, { state: room.state, meta: room.meta }); room.dirty = false; }
+      } catch (e) { console.error('persist error', code, e); }
     }
   }
 

@@ -37,6 +37,7 @@ export function Lobby({ g }: { g: GameApi }) {
             <div className="stack">
               <label>{t('lobby.years')}<Seg options={[10, 15, 20].map(n => ({ v: n, l: String(n) }))} value={v.config.years} onChange={n => g.lobby({ type: 'lobby', op: 'config', config: { years: n } })} /></label>
               {!local && <label>{t('lobby.timer')}<Seg options={[0, 180, 300, 600].map(n => ({ v: n, l: n ? `${n / 60} ${t('lobby.minutes')}` : t('lobby.noTimer') }))} value={v.config.timerSec} onChange={n => g.lobby({ type: 'lobby', op: 'config', config: { timerSec: n } })} /></label>}
+              {(() => { const n = Math.min(v.config.fillBots ?? 0, 8 - v.players.length); return n > 0 ? <p className="muted" style={{ margin: 0 }}>{t('lobby.autoBots', { n })}</p> : null; })()}
               <button className="btn gold block" disabled={v.players.length < 1} onClick={() => g.lobby({ type: 'lobby', op: 'start' })}>{t('lobby.start')}</button>
             </div>
           </Card>

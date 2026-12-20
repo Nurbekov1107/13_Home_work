@@ -57,6 +57,10 @@ async function finishTurn(page) {
 
 async function main() {
   await waitHealthy();
+  step('server survives malformed requests');
+  assert((await fetch(URL + '%E0%A4%A')).status === 400, 'malformed URL -> 400');
+  assert((await fetch(URL + '..%2f..%2fpackage.json')).headers.get('content-type')?.startsWith('text/html'), 'no path traversal');
+  await waitHealthy();
   const browser = await chromium.launch();
   const A = await newPlayer(browser, 'Pixel 7', 'A');
   const B = await newPlayer(browser, 'iPhone 13', 'B');
