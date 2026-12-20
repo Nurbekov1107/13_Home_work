@@ -156,6 +156,7 @@ export function resolveYear(g: GameState, now: number) {
 
   for (const p of g.players) {
     const b = budgets[p.id];
+    const happyBefore = p.happiness;
     const st = updateStats(g, p, b);
     // Skills
     for (const [k, v] of Object.entries(p.plan.study)) p.xp[k as keyof typeof p.xp] += (v ?? 0) * (p.plan.paidStudy ? 2 : 1);
@@ -179,7 +180,7 @@ export function resolveYear(g: GameState, now: number) {
     if (profitable >= 2) p.flags.ach_biz2 = 1;
     if (playerBusinesses(g, p.id).some(x => !['itstudio', 'truck'].includes(x.type))) p.flags.ach_employer = 1;
     p.age += 1;
-    p.lastResult = { year: g.year, breakdown: b, deltas: { ...st.deltas, happiness: st.happiness }, log: [], netWorthBefore: nwBefore[p.id], netWorthAfter: 0 };
+    p.lastResult = { year: g.year, breakdown: b, deltas: { ...st.deltas, happiness: g.year === 1 ? 0 : st.happiness - happyBefore }, log: [], netWorthBefore: nwBefore[p.id], netWorthAfter: 0 };
     (p as Player & { _free?: number })._free = st.free;
   }
 

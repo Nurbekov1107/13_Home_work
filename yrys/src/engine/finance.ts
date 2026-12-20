@@ -67,7 +67,7 @@ export function bizValue(g: GameState, b: Business): number {
     return Math.max(liq, Math.max(0, b.lastProfit) * t.multiple * phaseMult);
   }
   if (b.age === 0) return Math.max(liq, 0.7 * b.invested);
-  return Math.max(liq, Math.max(0, b.lastProfit) * t.multiple * phaseMult);
+  return Math.max(liq, Math.max(0, b.profitAvg ?? b.lastProfit) * t.multiple * phaseMult);
 }
 
 export function ownerShare(b: Business, pid: string): number {

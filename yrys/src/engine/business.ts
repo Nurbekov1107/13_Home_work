@@ -106,6 +106,8 @@ export function runBusinesses(g: GameState): Record<string, BizResult> {
     }
     b.lastRevenue = revenue;
     b.lastProfit = profit;
+    // valuation uses smoothed profit: buyers price a business on its track record, not one lucky year
+    b.profitAvg = b.age === 0 || b.profitAvg === undefined ? profit : 0.5 * b.profitAvg + 0.5 * profit;
     b.cumProfit += profit;
     b.lossYears = profit < 0 ? b.lossYears + 1 : 0;
     b.age += 1;

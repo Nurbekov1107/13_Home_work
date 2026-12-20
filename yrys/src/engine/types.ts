@@ -235,6 +235,7 @@ export interface Business {
   gray: boolean;
   lastRevenue: number;
   lastProfit: number;
+  profitAvg?: number;         // smoothed profit used for valuation
   cumProfit: number;
   quality: number;
   lossYears: number;

@@ -4,16 +4,18 @@ import { EVENT_BY_ID } from './data/events';
 import { optionOk } from './effects';
 import { eventCtx } from './actions';
 import { computeBudget, coreExpenses, energyCapacity, energyUsed } from './budget';
-import { assetProceeds, assetValue, bizValue, creditIncome, netWorth, ownerShare, propertyM2Price, annualPayments } from './finance';
+import { assetProceeds, assetValue, bizValue, creditIncome, netWorth, ownerShare, propertyM2Price, annualPayments, salaryGross } from './finance';
+import { applyProfession } from './player';
 import { forecast, rates } from './macro';
 import { rngFor } from './rng';
-import type { Asset, Business, GameState, Opportunity, Player } from './types';
+import type { PlayerReport } from './report';
+import type { Asset, Business, GameState, JobOffer, Opportunity, Player } from './types';
 
 export interface PublicPlayer {
   id: string; name: string; avatar: number; isBot: boolean; connected: boolean; ready: boolean; setupDone: boolean;
   profession?: string; age: number; location: string; lifestyle: number; housing: string; married: boolean; kids: number;
   reputation: number; abroad: string | null; job: { track: string; level: number } | null;
-  visible: { kind: string; location?: string; units: number; model?: string }[];
+  visible: { id: string; kind: string; location?: string; units: number; model?: string }[];
   businesses: string[];
 }
 
@@ -42,13 +44,14 @@ export function publicPlayer(g: GameState, p: Player): PublicPlayer {
     id: p.id, name: p.name, avatar: p.avatar, isBot: p.isBot, connected: p.connected, ready: p.ready, setupDone: p.setupDone,
     profession: p.profession, age: p.age, location: p.location, lifestyle: p.lifestyle, housing: p.housing, married: p.married, kids: p.kids.length,
     reputation: Math.round(p.reputation), abroad: p.abroad, job: p.job ? { track: p.job.track, level: p.job.level } : null,
-    visible: p.assets.filter(a => ['apartment', 'house', 'commercial', 'land', 'car', 'livestock'].includes(a.kind)).map(a => ({ kind: a.kind, location: a.location, units: Math.round(a.units), model: a.model })),
+    visible: p.assets.filter(a => ['apartment', 'house', 'commercial', 'land', 'car', 'livestock'].includes(a.kind)).map(a => ({ id: a.id, kind: a.kind, location: a.location, units: Math.round(a.units), model: a.model })),
     businesses: g.businesses.filter(b => !b.closed && b.owners.some(o => o.playerId === p.id)).map(b => b.id),
   };
 }
 
 function assetView(g: GameState, a: Asset) {
-  return { ...a, valueNow: Math.round(assetValue(g.macro, a)), proceeds: Math.round(assetProceeds(g, a)) };
+  const { multiple: _hidden, ...pub } = a; // pre-rolled startup outcome stays secret
+  return { ...pub, valueNow: Math.round(assetValue(g.macro, a)), proceeds: Math.round(assetProceeds(g, a)) };
 }
 
 function bizView(g: GameState, b: Business, pid: string) {
@@ -74,9 +77,40 @@ export function viewFor(g: GameState, pid: string) {
     feed: g.feed.slice(-80),
     chat: g.chat.filter(c => !c.to || c.to === pid || c.from === pid).slice(-150),
   };
-  if (!p) return { ...base, me: null };
+  const me = p ? meView(g, p, finished) : null;
+  const prices = pricesView(g);
+  const auctions = p ? g.auctions.filter(a => a.year >= g.year - 1).map(a => offerView(g, p, a, finished || (a.resolved ?? false))) : [];
+  const deals = p ? g.deals.filter(d => d.from === pid || d.to === pid) : [];
+  return {
+    ...base, me, prices, auctions, deals,
+    final: finished && g.final ? { results: g.final.results, endedYear: g.final.endedYear, report: ((g.final as unknown as { reports?: Record<string, PlayerReport> }).reports ?? {})[pid] ?? null } : undefined,
+    reveal: finished ? g.players.map(x => ({ id: x.id, goal: x.goal, history: x.history, netWorth: Math.round(netWorth(g, x)), stats: x.stats, health: x.health, family: x.family, happiness: x.happiness, skills: x.skills, profession: x.profession })) : undefined,
+  };
+}
+
+/** Net monthly som a job offer would pay this player now (no overtime). */
+function offerNet(g: GameState, p: Player, o: JobOffer): number {
+  const tmp = { ...p, job: { track: o.track, level: o.level, base: o.base, employer: o.employer, energy: o.energy }, plan: { ...p.plan, overtime: 0 } } as Player;
+  const tax = o.employer === 'local' ? BASE.salaryTax : o.employer === 'self' ? 0.08 : 0.1;
+  return Math.round((salaryGross(g, tmp) * (1 - tax)) / 12);
+}
+
+/** Exact first-year budget for each profession on offer (setup screen). */
+function setupPreview(g: GameState, p: Player) {
+  return p.professionOptions.map(id => {
+    const g2 = JSON.parse(JSON.stringify(g)) as GameState;
+    const p2 = g2.players.find(x => x.id === p.id)!;
+    applyProfession(g2, p2, id);
+    const b = computeBudget(g2, p2);
+    const debt = p2.loans.reduce((s, l) => s + l.principal, 0);
+    return { id, income: Math.round(b.income / 12), expenses: Math.round(b.expenses / 12), net: Math.round(b.net / 12), cash: Math.round(p2.cash), debt: Math.round(debt), energyFree: energyCapacity(g2, p2) - energyUsed(g2, p2) };
+  });
+}
+
+function meView(g: GameState, p: Player, finished: boolean) {
+  const m = g.macro;
   const budget = computeBudget(g, p);
-  const me = {
+  return {
     ...p,
     assets: p.assets.map(a => assetView(g, a)),
     pending: p.pending.map((pe): EventView => {
@@ -85,6 +119,8 @@ export function viewFor(g: GameState, pid: string) {
       return { uid: pe.uid, eventId: pe.eventId, params: pe.params, options: (def?.options ?? []).map(o => ({ id: o.id, cost: o.cost ? Math.round(o.cost(ctx)) : 0, available: optionOk(ctx, o), showFin: !!o.fin && p.skills.fin >= o.fin.level })) };
     }),
     privateOffers: p.privateOffers.map(o => offerView(g, p, o, finished)),
+    jobOffers: p.jobOffers.map(o => ({ ...o, net: offerNet(g, p, o) })),
+    setupPreview: g.phase === 'setup' && !p.setupDone ? setupPreview(g, p) : null,
     scheduled: [],
     derived: {
       budget, energyCap: energyCapacity(g, p), energyUsed: energyUsed(g, p), netWorth: Math.round(netWorth(g, p)), netWorthReal: Math.round(netWorth(g, p) / m.cpi),
@@ -92,7 +128,11 @@ export function viewFor(g: GameState, pid: string) {
       forecast: forecast(g, p.slot, p.skills.fin),
     },
   };
-  const prices = {
+}
+
+function pricesView(g: GameState) {
+  const m = g.macro;
+  return {
     property: Object.fromEntries((['bishkek', 'osh', 'village'] as const).map(loc => [loc, {
       apartment: Math.round(propertyM2Price(m, { kind: 'apartment', location: loc })),
       house: Math.round(propertyM2Price(m, { kind: 'house', location: loc })),
@@ -106,13 +146,8 @@ export function viewFor(g: GameState, pid: string) {
     spreads: BASE.spreads,
     businesses: BUSINESS_TYPES.map(t => ({ id: t.id, cost: Math.round(t.cost * m.cpi), locs: t.locs, energy: t.energy, minBiz: t.minBiz, extraSkill: t.extraSkill, special: t.special })),
   };
-  const auctions = g.auctions.filter(a => a.year >= g.year - 1).map(a => offerView(g, p, a, finished || (a.resolved ?? false)));
-  const deals = g.deals.filter(d => d.from === pid || d.to === pid);
-  return {
-    ...base, me, prices, auctions, deals,
-    final: finished ? g.final : undefined,
-    reveal: finished ? g.players.map(x => ({ id: x.id, goal: x.goal, history: x.history, netWorth: Math.round(netWorth(g, x)), stats: x.stats, health: x.health, family: x.family, happiness: x.happiness, skills: x.skills })) : undefined,
-  };
 }
+
+export type MeView = ReturnType<typeof meView>;
 
 export type GameView = ReturnType<typeof viewFor>;
